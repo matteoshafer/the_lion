@@ -5,7 +5,6 @@ Claude-powered personality engine that maintains The Lion's character
 consistency across all platforms and interactions.
 """
 
-import anthropic
 from typing import Optional
 import logging
 
@@ -25,8 +24,12 @@ class LionPersonaEngine:
     consistent personality across all interactions.
     """
 
-    def __init__(self):
-        self.client = anthropic.Anthropic(api_key=settings.claude.api_key)
+    def __init__(self, client=None):
+        if client is not None:
+            self.client = client
+        else:
+            import anthropic
+            self.client = anthropic.Anthropic(api_key=settings.claude.api_key)
         self.persona = LION_PERSONA
         self.memory = MemoryManager()
         self.mood = MoodSystem()

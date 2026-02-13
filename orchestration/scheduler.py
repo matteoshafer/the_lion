@@ -15,12 +15,6 @@ from core.persona_engine import LionPersonaEngine
 from core.content_generator import ContentGenerator
 from core.memory_manager import MemoryManager
 
-from platforms.twitter.client import LionTwitterClient
-from platforms.twitter.scheduler import TwitterScheduler
-from platforms.twitter.monitor import MentionMonitor
-from platforms.telegram.bot import LionTelegramBot
-from platforms.discord.bot import LionDiscordBot
-
 logger = logging.getLogger(__name__)
 
 
@@ -35,12 +29,20 @@ class LionOrchestrator:
     - Global state
     """
 
-    def __init__(self):
+    def __init__(self, demo_mode=False):
+        self.demo_mode = demo_mode
         self.scheduler = AsyncIOScheduler()
 
         # Core components
         self.memory = MemoryManager()
-        self.persona = LionPersonaEngine()
+
+        if demo_mode:
+            from core.demo_mode import MockAnthropicClient
+            self.persona = LionPersonaEngine(client=MockAnthropicClient())
+            logger.info("[DEMO] Persona Engine initialized (mock AI)")
+        else:
+            self.persona = LionPersonaEngine()
+
         self.content = ContentGenerator(self.persona)
 
         # Platform clients (initialized lazily)
@@ -77,6 +79,22 @@ class LionOrchestrator:
 
     async def _init_platforms(self):
         """Initialize all platform clients."""
+        if self.demo_mode:
+            from core.demo_mode import MockTwitterClient, MockTelegramBot, MockDiscordBot
+            self.twitter_client = MockTwitterClient()
+            self.twitter_scheduler = None  # Demo uses direct posting, not scheduled jobs
+            self.telegram_bot = MockTelegramBot(self.content, self.memory)
+            self.discord_bot = MockDiscordBot(self.content, self.memory)
+            logger.info("[DEMO] All platform clients initialized (simulated)")
+            return
+
+        # Lazy imports for platform clients (require external packages)
+        from platforms.twitter.client import LionTwitterClient
+        from platforms.twitter.scheduler import TwitterScheduler
+        from platforms.twitter.monitor import MentionMonitor
+        from platforms.telegram.bot import LionTelegramBot
+        from platforms.discord.bot import LionDiscordBot
+
         # Twitter
         if settings.twitter.api_key:
             try:
@@ -155,7 +173,7 @@ class LionOrchestrator:
 
         Used for milestones and important updates.
         """
-        delay = SCHEDULE_CONFIG.get("cross_post_delay_seconds", 30)
+        delay = 1 if self.demo_mode else SCHEDULE_CONFIG.get("cross_post_delay_seconds", 30)
 
         # Twitter
         if self.twitter_client:
@@ -190,8 +208,13 @@ class LionOrchestrator:
         # Generate platform-specific announcements
         platforms = []
 
-        if self.twitter_client:
+        if self.twitter_client and self.twitter_scheduler:
             platforms.append(("twitter", self.twitter_scheduler.post_milestone))
+        elif self.twitter_client:
+            async def twitter_milestone(mt, v):
+                msg = await self.content.generate_milestone_post(mt, v, "twitter")
+                await self.twitter_client.post_tweet(msg)
+            platforms.append(("twitter", twitter_milestone))
 
         if self.telegram_bot:
             async def telegram_milestone(mt, v):
@@ -202,7 +225,7 @@ class LionOrchestrator:
         if self.discord_bot:
             platforms.append(("discord", self.discord_bot.send_milestone_announcement))
 
-        delay = SCHEDULE_CONFIG.get("cross_post_delay_seconds", 30)
+        delay = 1 if self.demo_mode else SCHEDULE_CONFIG.get("cross_post_delay_seconds", 30)
 
         for platform_name, post_func in platforms:
             try:
